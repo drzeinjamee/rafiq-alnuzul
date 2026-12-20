@@ -1,0 +1,23 @@
+# GitHub Actions alternative: macOS runner ~$0.062/min on a private repo
+# (Free plan includes ~$12/month of compute ≈ 190 macOS minutes, Dec 2026).
+name: Verify build
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Generate platform folders
+        run: flutter create --project-name rafiq_alnuzul --org com.drzejamee .
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter build apk --debug
+      - run: flutter build ios --release --no-codesign
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
