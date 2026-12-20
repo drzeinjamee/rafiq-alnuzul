@@ -1,0 +1,34 @@
+# Codemagic — cloud build for «رفيق النزول» (no Mac / no laptop needed)
+# Free personal plan includes macOS M2 minutes each month (250–500 as listed
+# Dec 2026 — verify at signup); a Flutter iOS build is typically 10–15 min.
+# Workflow 1 verifies the code compiles (analyze + unsigned iOS + Android APK).
+# Workflow 2 is the signed release path, enabled after the Apple/Google
+# developer accounts exist and signing is connected in Codemagic.
+
+workflows:
+  verify-build:
+    name: Verify build (analyze + Android + iOS unsigned)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+    scripts:
+      - name: Generate platform folders (android/ios not yet in repo)
+        script: flutter create --project-name rafiq_alnuzul --org com.drzeinjamee .
+      - name: Remove generated template test (not part of this app)
+        script: rm -rf test
+      - name: Get packages
+        script: flutter pub get
+      - name: Analyze
+        script: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Build Android APK (debug-signed, for testing on a phone)
+        script: flutter build apk --debug
+      - name: Build iOS (unsigned compile check)
+        script: flutter build ios --release --no-codesign
+    artifacts:
+      - build/app/outputs/flutter-apk/app-debug.apk
+
+  # NOTE: the signed iOS-release workflow (TestFlight publishing) was removed
+  # on 2026-12-20 because Codemagic's validator requires a connected
+  # App Store Connect integration for it. Re-add it after the Apple Developer
+  # account exists and the integration is connected in Codemagic settings.
