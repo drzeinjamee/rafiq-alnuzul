@@ -1,0 +1,137 @@
+# Codemagic — cloud build for «رفيق النزول» (no Mac / no laptop needed)
+# Free personal plan includes macOS M2 minutes each month (250–500 as listed
+# Dec 2026 — verify at signup); a Flutter iOS build is typically 10–15 min.
+# Workflow 1 verifies the code compiles (analyze + unsigned iOS + Android APK).
+# Workflow 2 is the signed release path, enabled after the Apple/Google
+# developer accounts exist and signing is connected in Codemagic.
+
+workflows:
+  verify-build:
+    name: Verify build (analyze + Android + iOS unsigned)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+    scripts:
+      - name: Generate platform folders (android/ios not yet in repo)
+        script: flutter create --project-name rafiq_alnuzul --org com.drzeinjamee .
+      - name: Enable core library desugaring (required by flutter_local_notifications)
+        script: |
+          python3 - <<'EOF'
+          import pathlib
+          kts = pathlib.Path('android/app/build.gradle.kts')
+          groovy = pathlib.Path('android/app/build.gradle')
+          if kts.exists():
+              t = kts.read_text()
+              if 'isCoreLibraryDesugaringEnabled' not in t:
+                  t = t.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', 1)
+              if 'coreLibraryDesugaring(' not in t:
+                  if '\ndependencies {' in t:
+                      t = t.replace('\ndependencies {', '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")', 1)
+                  else:
+                      t += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+              kts.write_text(t)
+          elif groovy.exists():
+              t = groovy.read_text()
+              if 'coreLibraryDesugaringEnabled' not in t:
+                  t = t.replace('compileOptions {', 'compileOptions {\n        coreLibraryDesugaringEnabled true', 1)
+              if 'coreLibraryDesugaring ' not in t:
+                  t += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
+              groovy.write_text(t)
+          print('desugaring patch applied')
+          EOF
+      - name: Remove generated template test (not part of this app)
+        script: rm -rf test
+      - name: Get packages
+        script: flutter pub get
+      - name: Analyze
+        script: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Build Android APK (debug-signed, for testing on a phone)
+        script: flutter build apk --debug
+      - name: Build iOS (unsigned compile check)
+        script: flutter build ios --release --no-codesign
+    artifacts:
+      - build/app/outputs/flutter-apk/app-debug.apk
+
+  # Workflow 2: signed iOS release -> TestFlight.
+  # Requires the App Store Connect integration in Codemagic team settings
+  # named EXACTLY "RafiqAlnuzul" (Settings -> Integrations -> App Store
+  # Connect, API key from App Store Connect -> Users and Access -> Keys).
+  # Also set APP_STORE_APP_ID below (the app's numeric Apple ID from
+  # App Store Connect -> App Information) once the app record exists;
+  # it is only used to compute the next TestFlight build number, and the
+  # build falls back to build number 1 while it is unset.
+  ios-release:
+    name: iOS release (signed → TestFlight)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: RafiqAlnuzul
+    environment:
+      flutter: stable
+      xcode: latest
+      vars:
+        BUNDLE_ID: "com.drzeinjamee.rafiq_alnuzul"
+        # APP_STORE_APP_ID: "0000000000"   # <-- fill in after creating the app in App Store Connect
+    scripts:
+      - name: Generate platform folders (android/ios not yet in repo)
+        script: flutter create --project-name rafiq_alnuzul --org com.drzeinjamee .
+      - name: Enable core library desugaring (required by flutter_local_notifications)
+        script: |
+          python3 - <<'EOF'
+          import pathlib
+          kts = pathlib.Path('android/app/build.gradle.kts')
+          groovy = pathlib.Path('android/app/build.gradle')
+          if kts.exists():
+              t = kts.read_text()
+              if 'isCoreLibraryDesugaringEnabled' not in t:
+                  t = t.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', 1)
+              if 'coreLibraryDesugaring(' not in t:
+                  if '\ndependencies {' in t:
+                      t = t.replace('\ndependencies {', '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")', 1)
+                  else:
+                      t += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+              kts.write_text(t)
+          elif groovy.exists():
+              t = groovy.read_text()
+              if 'coreLibraryDesugaringEnabled' not in t:
+                  t = t.replace('compileOptions {', 'compileOptions {\n        coreLibraryDesugaringEnabled true', 1)
+              if 'coreLibraryDesugaring ' not in t:
+                  t += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
+              groovy.write_text(t)
+          print('desugaring patch applied')
+          EOF
+      - name: Remove generated template test (not part of this app)
+        script: rm -rf test
+      - name: Inject app icon into generated iOS AppIcon set
+        script: python3 scripts/inject_ios_icon.py app-icon-1024.png ios/Runner/Assets.xcassets/AppIcon.appiconset
+      - name: Set up keychain for code signing
+        script: keychain initialize
+      - name: Fetch signing files (certificate + provisioning profile, create if needed)
+        script: app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create
+      - name: Add certificates to keychain
+        script: keychain add-certificates
+      - name: Set up code signing settings on Xcode project
+        script: xcode-project use-profiles
+      - name: Get packages
+        script: flutter pub get
+      - name: Build IPA with next TestFlight build number
+        script: |
+          if [ -n "$APP_STORE_APP_ID" ]; then
+            LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APP_ID" || echo 0)
+          else
+            LATEST=0
+          fi
+          BUILD_NUMBER=$(($LATEST + 1))
+          echo "Building IPA with build number $BUILD_NUMBER"
+          flutter build ipa --release \
+            --build-number=$BUILD_NUMBER \
+            --export-options-plist=$HOME/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - flutter_drive.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
