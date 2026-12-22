@@ -1,0 +1,40 @@
+# GitHub Actions alternative: macOS runner ~$0.062/min on a private repo
+# (Free plan includes ~$12/month of compute ≈ 190 macOS minutes, Dec 2026).
+name: Verify build
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Generate platform folders
+        run: flutter create --project-name rafiq_alnuzul --org com.drzeinjamee .
+      - name: Force iOS bundle ID to com.drzeinjamee.rafiqalnuzul (Apple rejected the generated underscore form)
+        run: |
+          python3 - <<'EOF'
+          import pathlib, re
+          pbx = pathlib.Path('ios/Runner.xcodeproj/project.pbxproj')
+          t = pbx.read_text()
+          def repl(m):
+              rest = m.group(1).split('.')[3:]
+              new = 'com.drzeinjamee.rafiqalnuzul'
+              if rest:
+                  new += '.' + '.'.join(rest)
+              return 'PRODUCT_BUNDLE_IDENTIFIER = ' + new + ';'
+          t = re.sub(r'PRODUCT_BUNDLE_IDENTIFIER = (com\.drzeinjamee\.[^;\s]+);', repl, t)
+          assert 'com.drzeinjamee.rafiqalnuzul' in t, 'bundle id patch failed'
+          pbx.write_text(t)
+          print('iOS bundle ID forced to com.drzeinjamee.rafiqalnuzul')
+          EOF
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter build apk --debug
+      - run: flutter build ios --release --no-codesign
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
